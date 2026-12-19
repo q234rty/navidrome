@@ -1,0 +1,71 @@
+name: Build UI Tarball on Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build'
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  TARGET_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout target tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_TAG }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install & Build UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package tarball
+        run: tar -czf build.tar.gz -C ui/build .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-build
+          path: build.tar.gz
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-build
+
+      - name: Create Release (if missing) & Upload tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$TARGET_TAG" >/dev/null 2>&1 || \
+            gh release create "$TARGET_TAG" --title "$TARGET_TAG" --notes "UI build for $TARGET_TAG"
+          gh release upload "$TARGET_TAG" build.tar.gz --clobber
